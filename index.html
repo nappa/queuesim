@@ -1125,10 +1125,10 @@
 
         <div class="control">
           <label for="arrivals">
-            <span class="control-name">1時間あたりの到着数（対数目盛り）</span>
-            <output id="arrivals-out" class="control-value">600<i>人/時</i></output>
+            <span class="control-name">1分あたりの到着数（対数目盛り）</span>
+            <output id="arrivals-out" class="control-value">10<i>人/分</i></output>
           </label>
-          <input id="arrivals" type="range" min="0" max="4000" step="1" value="600" />
+          <input id="arrivals" type="range" min="0" max="5000" step="0.01" value="10" />
           <p class="derived">平均到着間隔 <b id="mean-ia">0.10</b> 分</p>
         </div>
 
@@ -1148,10 +1148,10 @@
 
         <div class="control">
           <label for="services">
-            <span class="control-name">1窓口1時間あたりのサービス数</span>
-            <output id="services-out" class="control-value">200<i>人/時</i></output>
+            <span class="control-name">1窓口1分あたりのサービス数</span>
+            <output id="services-out" class="control-value">3.33<i>人/分</i></output>
           </label>
-          <input id="services" type="range" min="50" max="300" step="1" value="200" />
+          <input id="services" type="range" min="0.01" max="1200" step="0.01" value="3.33" />
           <p class="derived">平均サービス時間 <b id="mean-svc">0.30</b> 分</p>
         </div>
 
@@ -1161,7 +1161,7 @@
             <output id="servers-out" class="control-value">4<i>窓口</i></output>
           </label>
           <input id="servers" type="range" min="1" max="30" step="1" value="4" />
-          <p class="derived">処理能力 <b id="capacity">800</b> 人/時</p>
+          <p class="derived">処理能力 <b id="capacity">13.32</b> 人/分</p>
         </div>
 
         <div class="control">
@@ -1655,8 +1655,8 @@
          */
         setParams(next) {
           const params = {
-            arrivalsPerHour: clamp(next.arrivalsPerHour, 0, 4000),
-            servicesPerHour: clamp(next.servicesPerHour, 0.5, 600),
+            arrivalsPerHour: clamp(next.arrivalsPerHour, 0, 5000 * 60),
+            servicesPerHour: clamp(next.servicesPerHour, 0.5, 1200 * 60),
             servers: clamp(Math.round(next.servers), 1, 30),
             arrivalCv: clamp(next.arrivalCv ?? 1, 0, 3),
           };
@@ -1977,8 +1977,8 @@
         'ui-monospace, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace';
 
       const sim = new Sim({
-        arrivalsPerHour: 600,
-        servicesPerHour: 200,
+        arrivalsPerHour: Number(ui.arrivals.value) * 60,
+        servicesPerHour: Number(ui.services.value) * 60,
         servers: 4,
         arrivalCv: 1,
       });
@@ -2075,6 +2075,7 @@
       /** 値の大きさに応じて桁数を変える。0.03 分のような小さい値も読めるように。 */
       function smart(value) {
         if (!Number.isFinite(value)) return "∞";
+        if (value > 0 && value < 0.01) return String(Number(value.toPrecision(2)));
         if (value >= 100) return value.toFixed(0);
         if (value >= 10) return value.toFixed(1);
         return value.toFixed(2);
@@ -2361,11 +2362,11 @@
         ctx.textAlign = "center";
         ctx.fillText("到着", layout.entranceX, layout.centerY - 36);
         ctx.textAlign = "left";
+        const arrivalLabel = model === sim
+          ? `${perMinute(model.params.arrivalsPerHour)}人/分`
+          : `${Math.round(model.params.arrivalsPerHour)}人/時`;
         ctx.fillText(
-          `${Math.round(model.params.arrivalsPerHour)}人/時 · 平均${fixed(
-            model.meanInterarrival,
-            2
-          )}分おき · バラツキ Ca=${model.params.arrivalCv.toFixed(1)}`,
+          `${arrivalLabel} · 平均${smart(model.meanInterarrival)}分おき · バラツキ Ca=${model.params.arrivalCv.toFixed(1)}`,
           layout.pad,
           layout.botY + 14
         );
@@ -2584,20 +2585,22 @@
       function markRho(node, rho) {
         node.dataset.rhoState = rhoState(rho);
       }
+      function perMinute(hourlyRate) {
+        return String(Number((hourlyRate / 60).toFixed(2)));
+      }
+
       function renderReadouts(theory) {
         const params = sim.params;
         const stats = sim.stats();
 
-        setValue(ui.arrivalsOut, String(Math.round(params.arrivalsPerHour)), "人/時");
-        setValue(ui.servicesOut, String(Math.round(params.servicesPerHour)), "人/時");
+        setValue(ui.arrivalsOut, perMinute(params.arrivalsPerHour), "人/分");
+        setValue(ui.servicesOut, perMinute(params.servicesPerHour), "人/分");
         setValue(ui.serversOut, String(params.servers), "窓口");
         ui.meanIa.textContent = Number.isFinite(theory.meanInterarrival)
-          ? fixed(theory.meanInterarrival, 2)
+          ? smart(theory.meanInterarrival)
           : "—";
-        ui.meanSvc.textContent = fixed(theory.meanService, 2);
-        ui.capacity.textContent = String(
-          Math.round(params.servicesPerHour * params.servers)
-        );
+        ui.meanSvc.textContent = smart(theory.meanService);
+        ui.capacity.textContent = perMinute(params.servicesPerHour * params.servers);
 
         const rho = theory.rho;
         ui.rhoValue.textContent = fixed(rho, 2);
@@ -2682,13 +2685,23 @@
 
       // ---------- 入力 ----------
 
-      setupArrivalSlider(ui.arrivals);
+      // 基本タブは人/分で入力し、共有モデルには人/時で渡す。
+      const arrivalMax = Number(ui.arrivals.max);
+      const arrivalScale = Math.log1p(arrivalMax);
+      const initialRate = Number(ui.arrivals.value);
+      ui.arrivals.max = "1000";
+      ui.arrivals.step = "0.0001";
+      ui.arrivals.value = String(1000 * Math.log1p(initialRate) / arrivalScale);
+      ui.arrivals.title = `対数目盛り（0〜${arrivalMax}人/分）`;
+      ui.arrivals.setAttribute("aria-valuetext", `${initialRate} 人/分`);
       setupLaneSlider(ui.servers);
 
       function pushParams() {
+        const rate = Number(Math.expm1(Number(ui.arrivals.value) / 1000 * arrivalScale).toFixed(2));
+        ui.arrivals.setAttribute("aria-valuetext", `${rate} 人/分`);
         sim.setParams({
-          arrivalsPerHour: readArrivalSlider(ui.arrivals),
-          servicesPerHour: Number(ui.services.value),
+          arrivalsPerHour: rate * 60,
+          servicesPerHour: Number(ui.services.value) * 60,
           servers: readLaneSlider(ui.servers),
           arrivalCv: Number(ui.burst.value),
         });

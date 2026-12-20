@@ -147,3 +147,17 @@ test("continuous service reaches yellow at 30, red at 50 and resets after idle",
   model.reset();
   assert.equal(model.serverRuns.length, 0);
 });
+
+test("steady simulation accepts 5000 arrivals and 1200 services per minute", () => {
+  const model = new context.Sim({
+    arrivalsPerHour: 5000 * 60,
+    servicesPerHour: 1200 * 60,
+    servers: 4,
+    arrivalCv: 0,
+  });
+  assert.equal(model.meanInterarrival, 1 / 5000);
+  assert.equal(model.meanService, 1 / 1200);
+  model.advance(1);
+  assert.ok(Math.abs(model.arrived - 5000) <= 1);
+  assert.equal(model.arrived, model.served + model.queue.length + model.busyCount());
+});
